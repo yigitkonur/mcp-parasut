@@ -39,7 +39,7 @@ Bu repo `pnpm workspace` tabanlı bir monorepo olup iki ana paketten oluşur:
 
 ## 🔐 Kimlik Doğrulama Yöntemleri (Authentication)
 
-SDK ve MCP sunucusu iki farklı kimlik doğrulama yöntemini tam olarak destekler:
+SDK ve MCP sunucusu üç farklı kimlik doğrulama yöntemini destekler:
 
 ### 1. Kullanıcı Adı & Şifre (OAuth2 Resource Owner Password Flow)
 Paraşüt API Client ID/Secret ve kullanıcı giriş bilgilerinizle doğrudan oturum açar:
@@ -57,9 +57,29 @@ PARASUT_COMPANY_ID="123456" # Opsiyonel: Verilmezse otomatik tespit edilir
 PARASUT_ACCESS_TOKEN="your-access-token"
 PARASUT_REFRESH_TOKEN="your-refresh-token" # Opsiyonel: 401 yenileme için önerilir
 PARASUT_CLIENT_ID="your-client-id"         # Refresh token kullanıldığında gereklidir
-PARASUT_CLIENT_SECRET="your-client-secret" # Refresh token kullanıldığında gereklidir
+PARASUT_CLIENT_SECRET="your-client-secret" # Refresh token kullanıldığında gereklidir (public client'ta yoktur)
 PARASUT_COMPANY_ID="123456"               # Opsiyonel: Otomatik tespit edilebilir
 ```
+
+### 3. Yeni Geliştirici Portalı - Public Client (Authorization Code + PKCE)
+Paraşüt'ün yeni geliştirici portalından açılan uygulamalar `id.parasut.com` kimlik sunucusunu ve PKCE'li Authorization Code akışını kullanır. Uygulamayı "kullanıcının cihazından" (public client) seçeneğiyle oluşturduysanız **client secret verilmez**; kullanıcı adı/şifre ile token alma bu istemcilerde kullanılmaz.
+
+Portalda redirect URL olarak `http://127.0.0.1/oauth/callback` tanımlayın, ardından bir kez giriş yapın:
+```bash
+PARASUT_CLIENT_ID="API-Client-..." npx @yigitkonur/parasut-mcp-server login
+```
+Komut tarayıcıda Paraşüt giriş sayfasını açar, `127.0.0.1` adresine dönen kodu yakalar ve token'ları `~/.parasut-mcp/token.json` dosyasına kaydeder. 80 numaralı port açılamazsa (veya `--manual` verilirse) tarayıcının yönlendirildiği tam adresi terminale yapıştırmanız istenir.
+
+Sonra MCP sunucusunu şu değişkenlerle çalıştırın:
+```bash
+PARASUT_CLIENT_ID="API-Client-..."
+PARASUT_TOKEN_URL="https://id.parasut.com/realms/parasut/protocol/openid-connect/token"
+PARASUT_TOKEN_FILE="/home/you/.parasut-mcp/token.json"
+PARASUT_COMPANY_ID="123456"
+```
+Yeni kimlik sunucusu her yenilemede **yeni bir refresh token** verir. Bu yüzden token'lar `PARASUT_TOKEN_FILE` dosyasında saklanır ve her yenilemede güncellenir; sunucu yeniden başladığında ortam değişkenindeki eski token değil, dosyadaki güncel token kullanılır.
+
+İsteğe bağlı değişkenler: `PARASUT_REDIRECT_URI` (varsayılan `http://127.0.0.1/oauth/callback`), `PARASUT_AUTHORIZE_URL` (varsayılan `https://id.parasut.com/realms/parasut/protocol/openid-connect/auth`), `PARASUT_SCOPE`.
 
 ### ⚡ Öne Çıkan Kimlik Doğrulama Özellikleri
 - **Otomatik Şirket (Company ID) Tespiti**: `PARASUT_COMPANY_ID` belirtilmediğinde SDK ve MCP sunucusu `GET /v4/me` uç noktasına bağlanarak kullanıcının erişim yetkisi olan ilk şirket ID'sini otomatik olarak keşfeder ve isteklerde kullanır.

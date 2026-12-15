@@ -3,8 +3,14 @@
  *
  * Handles OAuth2 authentication with password grant and token refresh.
  * Supports pluggable token storage for persistence.
+ *
+ * Both confidential clients (with a client secret) and public clients
+ * (no client secret, PKCE-based; e.g. desktop apps registered on the new
+ * Paraşüt developer portal) are supported. When no client secret is
+ * configured, `client_secret` is simply omitted from token requests.
  */
 
+import { createHash, randomBytes } from 'node:crypto';
 import { ParasutAuthError, ParasutConfigError, ParasutNetworkError } from './errors.js';
 import { getOrInitProxyDispatcher } from './HttpTransport.js';
 
@@ -14,7 +20,11 @@ import { getOrInitProxyDispatcher } from './HttpTransport.js';
 
 export interface OAuthCredentials {
   clientId: string;
-  clientSecret: string;
+  /**
+   * Client secret. Required for confidential clients and for the password grant.
+   * Omit for public clients (PKCE), which have no secret.
+   */
+  clientSecret?: string | undefined;
   username?: string | undefined;
   password?: string | undefined;
   refreshToken?: string | undefined;
@@ -49,9 +59,49 @@ export interface TokenStorage {
 
 interface TokenResponse {
   access_token: string;
-  refresh_token: string;
+  refresh_token?: string;
   expires_in: number;
   token_type: string;
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+/**
+ * Well-known token/authorize endpoints of the new Paraşüt identity server
+ * (Keycloak-based). Used by clients registered on the new developer portal.
+ */
+export const PARASUT_ID_TOKEN_URL =
+  'https://id.parasut.com/realms/parasut/protocol/openid-connect/token';
+export const PARASUT_ID_AUTHORIZE_URL =
+  'https://id.parasut.com/realms/parasut/protocol/openid-connect/auth';
+
+/**
+ * Adds `client_secret` to a token request body only when a secret exists.
+ * Public clients must not send an empty secret.
+ */
+function withClientSecret(body: URLSearchParams, clientSecret?: string): URLSearchParams {
+  if (clientSecret) {
+    body.set('client_secret', clientSecret);
+  }
+  return body;
+}
+
+export interface PkcePair {
+  codeVerifier: string;
+  codeChallenge: string;
+  codeChallengeMethod: 'S256';
+}
+
+/**
+ * Generates a PKCE code verifier and its S256 challenge (RFC 7636).
+ */
+export function generatePkcePair(): PkcePair {
+  // 32 random bytes -> 43 base64url chars (the minimum allowed length)
+  const codeVerifier = randomBytes(32).toString('base64url');
+  const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+  return { codeVerifier, codeChallenge, codeChallengeMethod: 'S256' };
 }
 
 // ============================================================================
@@ -72,6 +122,21 @@ export class MemoryTokenStorage implements TokenStorage {
   async clear(): Promise<void> {
     this.token = null;
   }
+}
+
+/**
+ * Seeds the storage with configured tokens, unless it already holds a token.
+ *
+ * Refresh tokens rotate: every refresh returns a new one and may invalidate
+ * the previous. A persistent storage therefore always has a fresher token than
+ * the one in the environment, and must not be overwritten on startup.
+ */
+async function preloadToken(storage: TokenStorage, token: OAuthToken): Promise<void> {
+  const existing = await storage.get();
+  if (existing && (existing.accessToken || existing.refreshToken)) {
+    return;
+  }
+  await storage.set(token);
 }
 
 // ============================================================================
@@ -103,8 +168,8 @@ export class OAuthManager {
     this.fetchOptions = options?.fetchOptions;
 
     // Validate credentials
-    if (!credentials.clientId || !credentials.clientSecret) {
-      throw new ParasutConfigError('clientId and clientSecret are required');
+    if (!credentials.clientId) {
+      throw new ParasutConfigError('clientId is required');
     }
 
     const hasInitialToken = Boolean(
@@ -113,8 +178,16 @@ export class OAuthManager {
       options?.accessToken
     );
 
-    if (!hasInitialToken && (!credentials.username || !credentials.password)) {
+    // A persistent storage may already hold a token from a previous session
+    const hasExternalStorage = options?.storage !== undefined;
+
+    if (!hasInitialToken && !hasExternalStorage && (!credentials.username || !credentials.password)) {
       throw new ParasutConfigError('username and password are required');
+    }
+
+    // The password grant always needs a client secret
+    if (!hasInitialToken && !hasExternalStorage && !credentials.clientSecret) {
+      throw new ParasutConfigError('clientSecret is required for the password grant');
     }
 
     // Preload initial tokens into storage if provided
@@ -130,7 +203,7 @@ export class OAuthManager {
           : 0,
         tokenType: 'bearer',
       };
-      this.initialTokenPromise = this.storage.set(initialToken);
+      this.initialTokenPromise = preloadToken(this.storage, initialToken);
     }
   }
 
@@ -278,13 +351,12 @@ export class OAuthManager {
     const body = new URLSearchParams({
       grant_type: 'password',
       client_id: this.credentials.clientId,
-      client_secret: this.credentials.clientSecret,
       username: this.credentials.username ?? '',
       password: this.credentials.password ?? '',
       redirect_uri: 'urn:ietf:wg:oauth:2.0:oob',
     });
 
-    return this.requestToken(body);
+    return this.requestToken(withClientSecret(body, this.credentials.clientSecret));
   }
 
   /**
@@ -294,11 +366,10 @@ export class OAuthManager {
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
       client_id: this.credentials.clientId,
-      client_secret: this.credentials.clientSecret,
       refresh_token: refreshToken,
     });
 
-    return this.requestToken(body);
+    return this.requestToken(withClientSecret(body, this.credentials.clientSecret));
   }
 
   /**
@@ -350,7 +421,8 @@ export class OAuthManager {
 
       const token: OAuthToken = {
         accessToken: data.access_token,
-        refreshToken: data.refresh_token,
+        // Some servers omit refresh_token on refresh; keep the one we used
+        refreshToken: data.refresh_token ?? body.get('refresh_token') ?? '',
         expiresAt: Date.now() + data.expires_in * 1000,
         tokenType: data.token_type,
       };
@@ -383,7 +455,10 @@ export class OAuthManager {
 
 export interface AuthCodeConfig {
   clientId: string;
-  clientSecret: string;
+  /** Omit for public clients (PKCE only). */
+  clientSecret?: string | undefined;
+  /** Space-separated OAuth scopes to request (optional). */
+  scope?: string | undefined;
   redirectUri: string;
   tokenUrl?: string | undefined;
   authorizeUrl?: string | undefined;
@@ -422,14 +497,14 @@ export class AuthCodeManager {
           : 0,
         tokenType: 'bearer',
       };
-      this.initialTokenPromise = this.storage.set(initialToken);
+      this.initialTokenPromise = preloadToken(this.storage, initialToken);
     }
   }
 
   /**
    * Generates the authorization URL for the user to visit.
    */
-  getAuthorizationUrl(state?: string): string {
+  getAuthorizationUrl(state?: string, codeChallenge?: string): string {
     const params = new URLSearchParams({
       client_id: this.config.clientId,
       redirect_uri: this.config.redirectUri,
@@ -440,22 +515,34 @@ export class AuthCodeManager {
       params.set('state', state);
     }
 
+    if (codeChallenge) {
+      params.set('code_challenge', codeChallenge);
+      params.set('code_challenge_method', 'S256');
+    }
+
+    if (this.config.scope) {
+      params.set('scope', this.config.scope);
+    }
+
     return `${this.authorizeUrl}?${params.toString()}`;
   }
 
   /**
    * Exchanges an authorization code for tokens.
    */
-  async exchangeCode(code: string): Promise<OAuthToken> {
+  async exchangeCode(code: string, codeVerifier?: string): Promise<OAuthToken> {
     const body = new URLSearchParams({
       grant_type: 'authorization_code',
       client_id: this.config.clientId,
-      client_secret: this.config.clientSecret,
       code,
       redirect_uri: this.config.redirectUri,
     });
 
-    return this.requestToken(body);
+    if (codeVerifier) {
+      body.set('code_verifier', codeVerifier);
+    }
+
+    return this.requestToken(withClientSecret(body, this.config.clientSecret));
   }
 
   /**
@@ -499,11 +586,10 @@ export class AuthCodeManager {
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
       client_id: this.config.clientId,
-      client_secret: this.config.clientSecret,
       refresh_token: refreshToken,
     });
 
-    this.refreshPromise = this.requestToken(body);
+    this.refreshPromise = this.requestToken(withClientSecret(body, this.config.clientSecret));
 
     try {
       return await this.refreshPromise;
@@ -569,7 +655,7 @@ export class AuthCodeManager {
 
       const token: OAuthToken = {
         accessToken: data.access_token,
-        refreshToken: data.refresh_token,
+        refreshToken: data.refresh_token ?? body.get('refresh_token') ?? '',
         expiresAt: Date.now() + data.expires_in * 1000,
         tokenType: data.token_type,
       };

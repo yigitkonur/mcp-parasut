@@ -14,6 +14,10 @@ export interface ParasutConfig {
   accessToken?: string;
   refreshToken?: string;
   baseUrl?: string;
+  /** OAuth token endpoint (new developer-portal clients use id.parasut.com) */
+  tokenUrl?: string;
+  /** JSON file where rotating OAuth tokens are persisted between restarts */
+  tokenFile?: string;
 }
 
 export interface HttpServerConfig {
@@ -65,10 +69,16 @@ function getEnvInt(name: string, required = false): number | undefined {
  *    - PARASUT_CLIENT_SECRET: OAuth client secret
  *    - PARASUT_USERNAME: Your Paraşüt username (email)
  *    - PARASUT_PASSWORD: Your Paraşüt password
+ * 3. Public client (new developer portal, PKCE, no client secret):
+ *    - PARASUT_CLIENT_ID: OAuth client ID
+ *    - PARASUT_TOKEN_URL: https://id.parasut.com/realms/parasut/protocol/openid-connect/token
+ *    - PARASUT_TOKEN_FILE: Token file written by `parasut-mcp login`
  *
  * Additional environment variables:
  * - PARASUT_COMPANY_ID: Your Paraşüt company ID (firma ID, integer)
  * - PARASUT_BASE_URL: API base URL (default: https://api.parasut.com/v4)
+ * - PARASUT_TOKEN_URL: OAuth token endpoint (default: https://api.parasut.com/oauth/token)
+ * - PARASUT_TOKEN_FILE: Persist rotating tokens to this JSON file
  * - DEBUG: Enable debug logging (default: false)
  */
 export function loadConfig(): ServerConfig {
@@ -80,13 +90,15 @@ export function loadConfig(): ServerConfig {
   const accessToken = getEnv('PARASUT_ACCESS_TOKEN');
   const refreshToken = getEnv('PARASUT_REFRESH_TOKEN');
   const baseUrl = getEnv('PARASUT_BASE_URL');
+  const tokenUrl = getEnv('PARASUT_TOKEN_URL');
+  const tokenFile = getEnv('PARASUT_TOKEN_FILE');
 
-  const hasToken = Boolean(accessToken || refreshToken);
+  const hasToken = Boolean(accessToken || refreshToken || tokenFile);
   const hasPasswordCredentials = Boolean(username && password);
 
   if (!hasToken && !hasPasswordCredentials) {
     throw new Error(
-      'At least one authentication method must be provided: (PARASUT_ACCESS_TOKEN / PARASUT_REFRESH_TOKEN) or (PARASUT_USERNAME and PARASUT_PASSWORD)'
+      'At least one authentication method must be provided: (PARASUT_ACCESS_TOKEN / PARASUT_REFRESH_TOKEN / PARASUT_TOKEN_FILE) or (PARASUT_USERNAME and PARASUT_PASSWORD)'
     );
   }
 
@@ -105,6 +117,8 @@ export function loadConfig(): ServerConfig {
       ...(accessToken !== undefined && { accessToken }),
       ...(refreshToken !== undefined && { refreshToken }),
       ...(baseUrl !== undefined && { baseUrl }),
+      ...(tokenUrl !== undefined && { tokenUrl }),
+      ...(tokenFile !== undefined && { tokenFile }),
     },
     debug: getEnv('DEBUG') === 'true',
     http: {
@@ -129,13 +143,17 @@ export function validateConfig(config: ServerConfig): void {
     throw new Error('PARASUT_COMPANY_ID must be a positive integer');
   }
 
-  const hasToken = Boolean(parasut.accessToken || parasut.refreshToken);
+  const hasToken = Boolean(parasut.accessToken || parasut.refreshToken || parasut.tokenFile);
   const hasPasswordCredentials = Boolean(parasut.username && parasut.password);
 
   if (!hasToken && !hasPasswordCredentials) {
     throw new Error(
-      'At least one authentication method must be provided: (accessToken/refreshToken) or (username and password)'
+      'At least one authentication method must be provided: (accessToken/refreshToken/tokenFile) or (username and password)'
     );
+  }
+
+  if (parasut.tokenFile && !parasut.clientId) {
+    throw new Error('PARASUT_CLIENT_ID is required when PARASUT_TOKEN_FILE is set');
   }
 
   if (hasPasswordCredentials) {

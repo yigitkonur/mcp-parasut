@@ -46,10 +46,17 @@ export interface ParasutClientConfig {
     accessToken?: string | undefined;
     /**
      * Refresh token for OAuth2 token refresh.
-     * When provided along with credentials (clientId & clientSecret),
-     * OAuthManager will automatically refresh expired tokens.
+     * When provided along with credentials (clientId, plus clientSecret for
+     * confidential clients), OAuthManager will automatically refresh expired tokens.
      */
     refreshToken?: string | undefined;
+    /**
+     * OAuth token endpoint.
+     * @default 'https://api.parasut.com/oauth/token'
+     * Clients registered on the new Paraşüt developer portal use
+     * PARASUT_ID_TOKEN_URL (https://id.parasut.com/realms/parasut/protocol/openid-connect/token).
+     */
+    tokenUrl?: string | undefined;
     /**
      * Base URL for the API.
      * @default 'https://api.parasut.com/v4'

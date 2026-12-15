@@ -52,12 +52,17 @@ export {
   OAuthManager,
   AuthCodeManager,
   MemoryTokenStorage,
+  generatePkcePair,
+  PARASUT_ID_TOKEN_URL,
+  PARASUT_ID_AUTHORIZE_URL,
+  type PkcePair,
   type OAuthCredentials,
   type OAuthOptions,
   type OAuthToken,
   type TokenStorage,
   type AuthCodeConfig,
 } from './client/OAuth.js';
+export { FileTokenStorage } from './client/FileTokenStorage.js';
 
 // ============================================================================
 // Transport
