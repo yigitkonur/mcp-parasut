@@ -15,6 +15,11 @@
  *   PARASUT_USERNAME      - Your username (required)
  *   PARASUT_PASSWORD      - Your password (required)
  *   PARASUT_BASE_URL      - API base URL (optional)
+ *   PARASUT_TOKEN_URL     - OAuth token endpoint (optional)
+ *   PARASUT_TOKEN_FILE    - Persisted token file (optional, see `login`)
+ *
+ * Public clients (no client secret) sign in once with:
+ *   npx @yigitkonur/parasut-mcp-server login
  *   DEBUG                 - Enable debug logging (optional)
  */
 export {};

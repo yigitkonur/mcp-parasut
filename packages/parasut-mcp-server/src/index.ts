@@ -15,13 +15,28 @@
  *   PARASUT_USERNAME      - Your username (required)
  *   PARASUT_PASSWORD      - Your password (required)
  *   PARASUT_BASE_URL      - API base URL (optional)
+ *   PARASUT_TOKEN_URL     - OAuth token endpoint (optional)
+ *   PARASUT_TOKEN_FILE    - Persisted token file (optional, see `login`)
+ *
+ * Public clients (no client secret) sign in once with:
+ *   npx @yigitkonur/parasut-mcp-server login
  *   DEBUG                 - Enable debug logging (optional)
  */
 
 import { startServer } from './server.js';
 
-// Start the server
-startServer().catch((error) => {
-  console.error('Failed to start Paraşüt MCP server:', error);
-  process.exit(1);
-});
+if (process.argv[2] === 'login') {
+  // One-time PKCE sign-in for public clients: `parasut-mcp login [--manual]`
+  import('./login.js')
+    .then(({ runLogin }) => runLogin())
+    .catch((error) => {
+      console.error('Login failed:', error instanceof Error ? error.message : error);
+      process.exit(1);
+    });
+} else {
+  // Start the server
+  startServer().catch((error) => {
+    console.error('Failed to start Paraşüt MCP server:', error);
+    process.exit(1);
+  });
+}

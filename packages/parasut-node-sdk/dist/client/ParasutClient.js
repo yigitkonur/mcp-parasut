@@ -75,6 +75,7 @@ export class ParasutClient {
         const clientId = config.credentials?.clientId;
         const clientSecret = config.credentials?.clientSecret;
         const oauthOptions = {
+            ...(config.tokenUrl !== undefined && { tokenUrl: config.tokenUrl }),
             ...(config.accessToken !== undefined && { accessToken: config.accessToken }),
             ...(refreshToken !== undefined && { refreshToken }),
             ...(config.tokenStorage !== undefined && { storage: config.tokenStorage }),
@@ -82,11 +83,17 @@ export class ParasutClient {
             ...(config.fetchOptions !== undefined && { fetchOptions: config.fetchOptions }),
         };
         // Set up authentication
-        if (clientId && clientSecret && (config.credentials?.username || refreshToken)) {
+        // Public clients have no secret: a clientId plus a refresh token (or a
+        // persistent token storage) is enough to keep tokens fresh.
+        const canUseOAuth = Boolean(clientId) &&
+            (Boolean(clientSecret && config.credentials?.username) ||
+                Boolean(refreshToken) ||
+                config.tokenStorage !== undefined);
+        if (clientId && canUseOAuth) {
             this.oauth = new OAuthManager({
                 ...config.credentials,
                 clientId,
-                clientSecret,
+                ...(clientSecret !== undefined && { clientSecret }),
                 ...(refreshToken !== undefined && { refreshToken }),
             }, oauthOptions);
         }
