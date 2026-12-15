@@ -5,7 +5,7 @@
  */
 
 import { BaseResource, type ResourceConfig } from './BaseResource.js';
-import type { JsonApiResource } from '../generated/types.js';
+import type { JsonApiResource, JsonApiResponse } from '../generated/types.js';
 
 // ============================================================================
 // Types
@@ -93,4 +93,35 @@ export class ContactsResource extends BaseResource<
   async listSuppliers() {
     return this.list({ filter: { account_type: 'supplier' } });
   }
+
+  /**
+   * Records a collection from the contact into a cash/bank account (Tahsilat).
+   * Verified against the live API: contact_credit_transactions = Tahsilat, contact_debit_transactions = Ödeme.
+   * Increases the account balance and reduces what the contact owes.
+   */
+  async collect(id: string | number, attributes: ContactTransactionAttributes) {
+    return this.transport.post<JsonApiResponse<JsonApiResource>>(
+      this.buildPath(id, '/contact_credit_transactions'),
+      { data: { type: 'transactions', attributes } }
+    );
+  }
+
+  /**
+   * Records a payment to the contact from a cash/bank account (Ödeme).
+   * Decreases the account balance and reduces what the company owes the contact.
+   */
+  async pay(id: string | number, attributes: ContactTransactionAttributes) {
+    return this.transport.post<JsonApiResponse<JsonApiResource>>(
+      this.buildPath(id, '/contact_debit_transactions'),
+      { data: { type: 'transactions', attributes } }
+    );
+  }
+}
+
+export interface ContactTransactionAttributes {
+  date: string;
+  amount: number;
+  account_id: number;
+  description?: string;
+  exchange_rate?: number;
 }
