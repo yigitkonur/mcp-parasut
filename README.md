@@ -282,7 +282,7 @@ mcpc @parasut-remote tools-list
 ---
 
 
-## 🧰 MCP Araçları Kataloğu (34 Araç - Detaylı Türkçe Rehber)
+## 🧰 MCP Araçları Kataloğu (34 + 16 Araç - Detaylı Türkçe Rehber)
 
 MCP sunucusu 8 ana faaliyet alanında toplam **34 aracı** kullanıma sunar. Tüm yazma/güncelleme araçları varsayılan olarak **Önizleme (Preview/Dry-Run)** modunda çalışarak yanlış işlem yapılmasını engeller.
 
@@ -399,6 +399,33 @@ Kategoriler, etiketler, çalışan listesi, maaş ödemeleri ve vergi/SGK tahakk
 | `list_employees` | 🔍 | Şirkette kayıtlı personelleri, iletişim ve işe başlama bilgilerini listeler. | — |
 | `create_salary` | ⚠️ | Bir personele yapılan maaş ödemesini veya avansı ilgili kasa/banka hesabından düşerek işler. | `employee_id`, `account_id`, `amount`, `date`, `description`, `confirm` |
 | `create_tax` | ⚠️ | KDV, Muhtasar/Stopaj, SGK primi veya Kurumlar Vergisi gibi resmi vergi ödemelerini sisteme kaydeder. | `tax_type`, `account_id`, `amount`, `date`, `description`, `confirm` |
+
+### 9. Muhasebe Mutabakatı & Toplu İşlem (Ledger - 16 Araç)
+
+Banka/kart ekstresini Paraşüt'le satır satır eşlemek için yazma araçları. Hepsi `confirm=true` verilmedikçe sadece **önizleme** yapar ve her yazma işlemi bir denetim kaydına (`PARASUT_AUDIT_LOG`, varsayılan `~/.parasut-mcp/audit.jsonl`) eklenir.
+
+| Araç Adı | Güvenlik | Ne İşe Yarar / Açıklama | Temel Parametreler |
+| :--- | :---: | :--- | :--- |
+| `account_movement` | ⚠️ | Karşı tarafı olmayan kasa/banka giriş veya çıkışı. | `account_id`, `direction` (`in`/`out`), `amount`, `date`, `confirm` |
+| `transfer` | ⚠️ | Şirketin kendi hesapları arasında virman. | `from_account_id`, `to_account_id`, `amount`, `to_amount`, `date`, `confirm` |
+| `contact_payment` | ⚠️ | Cariden tahsilat veya cariye ödeme; farklı para biriminde `exchange_rate` ile. | `contact_id`, `direction` (`collect`/`pay`), `account_id`, `amount`, `date`, `exchange_rate`, `confirm` |
+| `pay_salary` | ⚠️ | Maaş kaydı açıp ödemesini yapar. | `employee_id`, `account_id`, `amount`, `date`, `confirm` |
+| `delete_transaction` / `delete_salary` | ⚠️ | Yanlış girilmiş hareketi veya maaş kaydını siler. | `transaction_id` / `salary_id`, `confirm` |
+| `create_employee` / `delete_employee` / `archive_employee` | ⚠️ | Çalışan açma, silme, ayrıldı olarak işaretleme. | `name`, `employee_id`, `confirm` |
+| `create_account` / `rename_account` | ⚠️ | Kasa veya banka hesabı açma / yeniden adlandırma. | `name`, `currency`, `account_type`, `iban`, `confirm` |
+| `create_category` / `create_contact_cari` | ⚠️ | Kategori ve (isteğe bağlı kategorili) cari açma. | `name`, `category_type`, `confirm` |
+| `list_all_employees` | 🔍 | Arşivdekiler dahil tüm çalışanlar. | — |
+| `apply_batch` | ⚠️ | Gözden geçirilmiş bir JSON dosyasındaki işlemleri sırayla uygular. Her satırda benzersiz `ref` zorunludur; tamamlanmış `ref`'ler atlanır, yarıda kalan iş güvenle tekrar çalıştırılır. Sonuç `<dosya>.sonuc.json` olarak yazılır. | `file`, `confirm` |
+| `undo_batch` | ⚠️ | Bir batch'i denetim kaydına göre sondan başa geri alır. Geri alınamayan adımları ayrıca listeler. | `file`, `confirm` |
+
+Batch dosyası ayrıca vergi ödemesi (`pay_tax`), banka masrafı (`pay_bank_fee`), belge ödemesi (`pay_document`: satış faturası, alış faturası, maaş), maaş ödemesini başka hesaba taşıma (`move_salary_payment`) ve sadece okuyan dışa aktarma işlemlerini (`export_transactions`, `export_salaries`, `inspect_transaction`, `inspect_document`) destekler.
+
+İsteğe bağlı ortam değişkenleri:
+- `PARASUT_DISABLE_EDOCUMENTS=true`: GİB'e belge gönderen araçları (`send_einvoice`, `send_earchive`, `send_esmm`) tamamen gizler.
+- `PARASUT_DISABLED_TOOLS=a,b`: verilen araçları gizler.
+- `PARASUT_HOT_RELOAD=true`: `dist/tools/ledger.js` değişince muhasebe araçlarını istemciyi yeniden başlatmadan yükler (geliştirme için).
+
+Tüm araçlar MCP `annotations` alanıyla işaretlenir (`readOnlyHint` / `destructiveHint`), böylece istemci veri değiştiren araçlardan önce kullanıcıya sorabilir.
 
 ---
 

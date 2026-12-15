@@ -12,6 +12,46 @@ import { edocumentTools, handleCheckEInvoiceInbox, handleSendEInvoice, handleSen
 import { financialTools, handleListAccounts, handleSearchTransactions, handleCreateBankFee, handleGetFinancialSummary } from './financial.js';
 import { inventoryTools, handleGetStockLevels, handleSearchStockMovements } from './inventory.js';
 import { organizationTools, handleListCategories, handleListTags, handleListEmployees, handleCreateSalary, handleCreateTax } from './organization.js';
+import * as ledgerModule from './ledger.js';
+// The ledger module can be swapped at runtime (see reloadLedger), so its tools
+// and handlers are always read through this reference.
+let ledger = ledgerModule;
+/**
+ * Re-imports ledger.js from disk and swaps it in. Used by the optional hot
+ * reload (PARASUT_HOT_RELOAD=true) so changed ledger tools load without
+ * restarting the MCP client. The query string bypasses Node's module cache;
+ * shared modules (client, audit log) stay cached, so the session is kept.
+ */
+export async function reloadLedger() {
+    const url = new URL(`./ledger.js?v=${Date.now()}`, import.meta.url).href;
+    const fresh = (await import(url));
+    if (!Array.isArray(fresh.ledgerTools))
+        throw new Error('ledger.js has no ledgerTools export');
+    ledger = fresh;
+}
+/** Ledger handlers come from the module itself, so a reload can add new tools too. */
+function ledgerHandler(name) {
+    return ledger.ledgerHandlers[name];
+}
+/** Tools that only read data. Every other tool changes records in Paraşüt. */
+const READ_ONLY_TOOLS = new Set([
+    'search_contacts', 'get_contact', 'search_invoices', 'get_invoice', 'invoice_pdf',
+    'search_bills', 'get_bill', 'search_products', 'get_product', 'check_einvoice_inbox',
+    'list_accounts', 'search_transactions', 'get_financial_summary', 'get_stock_levels',
+    'search_stock_movements', 'list_categories', 'list_tags', 'list_employees',
+]);
+/** E-document tools send documents to GİB and cannot be undone. */
+const E_DOCUMENT_TOOLS = new Set(['send_einvoice', 'send_earchive', 'send_esmm']);
+function eDocumentsDisabled() {
+    return process.env['PARASUT_DISABLE_EDOCUMENTS'] === 'true';
+}
+/** Comma-separated tool names to hide entirely, e.g. PARASUT_DISABLED_TOOLS=create_invoice,cancel_invoice */
+function disabledTools() {
+    return new Set((process.env['PARASUT_DISABLED_TOOLS'] ?? '').split(',').map((t) => t.trim()).filter(Boolean));
+}
+function isHidden(name) {
+    return (eDocumentsDisabled() && E_DOCUMENT_TOOLS.has(name)) || disabledTools().has(name);
+}
 // ============================================================================
 // Tool Registry
 // ============================================================================
@@ -28,8 +68,21 @@ export function getAllTools() {
         ...financialTools,
         ...inventoryTools,
         ...organizationTools,
-    ];
+        ...ledger.ledgerTools,
+    ]
+        .filter((tool) => !isHidden(tool.name))
+        .map((tool) => ({
+        ...tool,
+        // MCP tool annotations let clients (e.g. Claude Desktop) ask the user
+        // before running a tool that changes data.
+        annotations: READ_ONLY_TOOLS.has(tool.name)
+            ? { readOnlyHint: true }
+            : { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    }));
 }
+// ============================================================================
+// Handler Map
+// ============================================================================
 const handlers = {
     // Contacts
     search_contacts: handleSearchContacts,
@@ -81,7 +134,7 @@ const handlers = {
  * Handles a tool call by dispatching to the appropriate handler.
  */
 export async function handleToolCall(name, args) {
-    const handler = handlers[name];
+    const handler = isHidden(name) ? undefined : (handlers[name] ?? ledgerHandler(name));
     if (!handler) {
         return {
             content: [

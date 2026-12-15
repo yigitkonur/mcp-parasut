@@ -16,6 +16,7 @@ import {
 import { loadConfig, validateConfig, type ServerConfig } from './config.js';
 import { initializeClient, getClient } from './client.js';
 import { getAllTools, handleToolCall } from './tools/index.js';
+import { watchLedger } from './hot-reload.js';
 
 // Server metadata
 const SERVER_NAME = 'parasut-mcp-server';
@@ -36,7 +37,8 @@ export function createServer(config: ServerConfig): Server {
     },
     {
       capabilities: {
-        tools: {},
+        // listChanged lets the hot reload tell the client to fetch the tool list again
+        tools: { listChanged: process.env['PARASUT_HOT_RELOAD'] === 'true' },
       },
     }
   );
@@ -88,6 +90,9 @@ export async function startServer(): Promise<void> {
   // Connect to stdio transport
   const transport = new StdioServerTransport();
   await server.connect(transport);
+
+  // Optional: reload ledger tools when dist/tools/ledger.js changes on disk
+  if (process.env['PARASUT_HOT_RELOAD'] === 'true') watchLedger(server);
 
   // Log to stderr (stdout is reserved for MCP protocol)
   if (config.debug) {

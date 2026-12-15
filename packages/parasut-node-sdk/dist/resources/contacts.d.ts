@@ -4,7 +4,7 @@
  * Manage customers and suppliers.
  */
 import { BaseResource, type ResourceConfig } from './BaseResource.js';
-import type { JsonApiResource } from '../generated/types.js';
+import type { JsonApiResource, JsonApiResponse } from '../generated/types.js';
 export interface ContactAttributes {
     readonly created_at?: string;
     readonly updated_at?: string;
@@ -58,5 +58,23 @@ export declare class ContactsResource extends BaseResource<Contact, ContactAttri
      * Lists all suppliers.
      */
     listSuppliers(): Promise<import("./BaseResource.js").PaginatedResponse<Contact>>;
+    /**
+     * Records a collection from the contact into a cash/bank account (Tahsilat).
+     * Verified against the live API: contact_credit_transactions = Tahsilat, contact_debit_transactions = Ödeme.
+     * Increases the account balance and reduces what the contact owes.
+     */
+    collect(id: string | number, attributes: ContactTransactionAttributes): Promise<JsonApiResponse<JsonApiResource<object, object>>>;
+    /**
+     * Records a payment to the contact from a cash/bank account (Ödeme).
+     * Decreases the account balance and reduces what the company owes the contact.
+     */
+    pay(id: string | number, attributes: ContactTransactionAttributes): Promise<JsonApiResponse<JsonApiResource<object, object>>>;
+}
+export interface ContactTransactionAttributes {
+    date: string;
+    amount: number;
+    account_id: number;
+    description?: string;
+    exchange_rate?: number;
 }
 //# sourceMappingURL=contacts.d.ts.map
