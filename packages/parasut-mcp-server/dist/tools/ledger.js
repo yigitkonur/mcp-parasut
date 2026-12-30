@@ -147,6 +147,10 @@ const LookupEmployeesOp = z.object({
 });
 // Read-only exports, written to the results file for checking against bank statements
 const ExportTransactionsOp = z.object({ op: z.literal('export_transactions'), account_id: z.string(), ref: z.string().optional() });
+const ExportBillsOp = z.object({ op: z.literal('export_bills'), created_since: z.string().optional(), ref: z.string().optional() });
+// Read-only: bills of a date range with their lines and payments
+const ExportBillDetailsOp = z.object({ op: z.literal('export_bill_details'), date_from: date, date_to: date, ref: z.string().optional() });
+const ExportContactsOp = z.object({ op: z.literal('export_contacts'), ref: z.string().optional() });
 const ExportSalariesOp = z.object({ op: z.literal('export_salaries'), created_since: z.string().optional(), ref: z.string().optional() });
 // Expense records paid from an account: tax/SGK (vergi) and bank fees (banka gideri)
 // Salary owed but not paid yet (shows as the employee's open balance)
@@ -158,6 +162,8 @@ const CreateSalaryOp = z.object({
     description: z.string().optional(),
     ref: z.string().optional(),
 });
+const ExportBankFeesOp = z.object({ op: z.literal('export_bank_fees'), created_since: z.string(), ref: z.string().optional() });
+const ProbeBankFeesOp = z.object({ op: z.literal('probe_bank_fees'), from_id: z.number(), to_id: z.number(), ref: z.string().optional() });
 const DeleteBankFeeOp = z.object({ op: z.literal('delete_bank_fee'), bank_fee_id: z.string(), ref: z.string().optional() });
 const PayTaxOp = z.object({
     op: z.literal('pay_tax'),
@@ -180,7 +186,7 @@ const PayBankFeeOp = z.object({
 });
 const PayDocumentOp = z.object({
     op: z.literal('pay_document'),
-    kind: z.enum(['sales_invoice', 'purchase_bill', 'salary']),
+    kind: z.enum(['sales_invoice', 'purchase_bill', 'salary', 'tax']),
     id: z.string(),
     account_id: z.string(),
     amount,
@@ -188,6 +194,18 @@ const PayDocumentOp = z.object({
     description: z.string().optional(),
     ref: z.string().optional(),
 });
+// Purchase bill without line items (Paraşüt "basic" form), e.g. an instalment of a contract
+const billFields = {
+    /** VAT included */
+    net_total: amount,
+    total_vat: z.number().min(0),
+    issue_date: date,
+    due_date: date,
+    description: z.string(),
+    ref: z.string().optional(),
+};
+const CreateBillBasicOp = z.object({ op: z.literal('create_bill_basic'), supplier_id: z.string(), category_id: z.string().optional(), invoice_no: z.string().optional(), ...billFields });
+const UpdateBillBasicOp = z.object({ op: z.literal('update_bill_basic'), id: z.string(), ...billFields });
 const InspectDocOp = z.object({ op: z.literal('inspect_document'), kind: z.enum(['sales_invoice', 'purchase_bill']), id: z.string(), ref: z.string().optional() });
 const InspectTransactionOp = z.object({ op: z.literal('inspect_transaction'), transaction_id: z.string(), ref: z.string().optional() });
 // Salary payments booked on the wrong account / duplicated
@@ -221,13 +239,20 @@ const Operation = z.discriminatedUnion('op', [
     LookupEmployeesOp,
     ExportTransactionsOp,
     ExportSalariesOp,
+    ExportBillsOp,
+    ExportContactsOp,
+    ExportBillDetailsOp,
     InspectTransactionOp,
     InspectDocOp,
     PayDocumentOp,
+    CreateBillBasicOp,
+    UpdateBillBasicOp,
     PayTaxOp,
     PayBankFeeOp,
     CreateSalaryOp,
+    ExportBankFeesOp,
     DeleteBankFeeOp,
+    ProbeBankFeesOp,
     MoveSalaryPaymentOp,
     DeleteSalaryWithPaymentOp,
 ]);
@@ -445,6 +470,38 @@ async function execute(op) {
             const paid = await retryCall(() => isInvoice ? client.salesInvoices.pay(salaryRef.id, body) : isBill ? client.purchaseBills.pay(salaryRef.id, body) : client.salaries.pay(salaryRef.id, body));
             return { salary_id: salaryRef.id, deleted_transaction: op.transaction_id, payment_id: paid.data.id, amount, date };
         }
+        case 'export_bank_fees': {
+            const rows = [];
+            for (let page = 1; page < 100; page++) {
+                const res = await retryCall(() => client.bankFees.list({ page: { number: page, size: 25 }, sort: '-id' }));
+                let older = false;
+                for (const t of res.data) {
+                    const a = t.attributes;
+                    if (String(a['created_at']) < op.created_since) {
+                        older = true;
+                        continue;
+                    }
+                    rows.push({ id: t.id, issue_date: a['issue_date'], net_total: a['net_total'], remaining: a['remaining'], currency: a['currency'], description: a['description'] });
+                }
+                if (older || res.data.length < 25)
+                    break;
+                await sleep(300);
+            }
+            return { count: rows.length, bank_fees: rows };
+        }
+        case 'probe_bank_fees': {
+            const found = [];
+            for (let id = op.from_id; id <= op.to_id; id++) {
+                try {
+                    const r = await retryCall(() => client.bankFees.get(id));
+                    const a = r.data.attributes;
+                    found.push({ id: String(id), net_total: a['net_total'], remaining: a['remaining'], currency: a['currency'], issue_date: a['issue_date'], description: a['description'] });
+                }
+                catch { /* not a bank fee */ }
+                await sleep(150);
+            }
+            return { found };
+        }
         case 'delete_bank_fee': {
             await retryCall(() => client.bankFees.delete(op.bank_fee_id));
             return { deleted_bank_fee: op.bank_fee_id };
@@ -497,13 +554,45 @@ async function execute(op) {
         }
         case 'pay_document': {
             const body = { data: { type: 'payments', attributes: { date: op.date, amount: op.amount, account_id: Number(op.account_id), ...(op.description && { notes: op.description }) } } };
-            const res = await retryCall(() => (op.kind === 'sales_invoice' ? client.salesInvoices.pay(op.id, body) : op.kind === 'salary' ? client.salaries.pay(op.id, body) : client.purchaseBills.pay(op.id, body)));
+            const res = await retryCall(() => (op.kind === 'sales_invoice' ? client.salesInvoices.pay(op.id, body) : op.kind === 'salary' ? client.salaries.pay(op.id, body) : op.kind === 'tax' ? client.taxes.pay(op.id, body) : client.purchaseBills.pay(op.id, body)));
             const inc = res.included ?? [];
             return { payment_id: res.data.id, transaction_id: inc.find((i) => i.type === 'transactions')?.id ?? null };
         }
+        case 'create_bill_basic': {
+            const bill = await client.purchaseBills.create({
+                data: {
+                    type: 'purchase_bills',
+                    attributes: { item_type: 'purchase_bill', description: op.description, issue_date: op.issue_date, due_date: op.due_date, currency: 'TRL', net_total: op.net_total, total_vat: op.total_vat, ...(op.invoice_no && { invoice_no: op.invoice_no }) },
+                    relationships: {
+                        supplier: { data: { id: op.supplier_id, type: 'contacts' } },
+                        ...(op.category_id && { category: { data: { id: op.category_id, type: 'item_categories' } } }),
+                    },
+                },
+            });
+            return { bill_id: bill.data.id, net_total: bill.data.attributes.net_total };
+        }
+        case 'update_bill_basic': {
+            const before = await retryCall(() => client.purchaseBills.get(op.id));
+            const old = before.data.attributes;
+            // A paid bill must keep its total, otherwise the payment no longer matches.
+            if (Number(old.total_paid ?? 0) > 0)
+                throw new Error('Ödemesi olan fatura değiştirilmez');
+            const bill = await retryCall(() => client.purchaseBills.update(op.id, {
+                data: {
+                    id: op.id,
+                    type: 'purchase_bills',
+                    attributes: { item_type: 'purchase_bill', description: op.description, issue_date: op.issue_date, due_date: op.due_date, currency: 'TRL', net_total: op.net_total, total_vat: op.total_vat },
+                },
+            }));
+            return {
+                bill_id: op.id,
+                net_total: bill.data.attributes.net_total,
+                before: { net_total: old.net_total, total_vat: old.total_vat, issue_date: old.issue_date, due_date: old.due_date, description: old.description },
+            };
+        }
         case 'inspect_document': {
             const r = (op.kind === 'sales_invoice' ? client.salesInvoices : client.purchaseBills);
-            const res = await retryCall(() => r.get(op.id, { include: ['payments', 'payments.transaction'] }));
+            const res = await retryCall(() => r.get(op.id, { include: ['payments', 'payments.transaction', 'category'] }));
             return { data: res.data, included: res.included ?? null };
         }
         case 'inspect_transaction': {
@@ -523,6 +612,70 @@ async function execute(op) {
                 await sleep(300);
             }
             return { count: rows.length, transactions: rows };
+        }
+        case 'export_bills': {
+            const rows = [];
+            for (let page = 1; page < 400; page++) {
+                const res = await retryCall(() => client.purchaseBills.list({ page: { number: page, size: 25 }, sort: '-id', include: ['supplier', 'category'] }));
+                let older = false;
+                for (const t of res.data) {
+                    const a = t.attributes;
+                    if (op.created_since && String(a['created_at']) < op.created_since) {
+                        older = true;
+                        continue;
+                    }
+                    const rel = t.relationships;
+                    rows.push({ id: t.id, supplier_id: rel?.['supplier']?.data?.id, category_id: rel?.['category']?.data?.id, invoice_no: a['invoice_no'], issue_date: a['issue_date'], due_date: a['due_date'], net_total: a['net_total'], currency: a['currency'], remaining: a['remaining'], description: a['description'], created_at: a['created_at'] });
+                }
+                if (older || res.data.length < 25)
+                    break;
+                await sleep(300);
+            }
+            return { count: rows.length, bills: rows };
+        }
+        case 'export_bill_details': {
+            const rows = [];
+            let seen = 0;
+            for (let page = 1; page < 400; page++) {
+                const res = (await retryCall(() => client.purchaseBills.list({ page: { number: page, size: 25 }, sort: 'id', include: ['supplier', 'category', 'details', 'details.product', 'payments', 'payments.transaction', 'active_e_document'] })));
+                const inc = new Map((res.included ?? []).map((i) => [`${i.type}:${i.id}`, i]));
+                const rel = (r, name) => {
+                    const d = r.relationships?.[name]?.data;
+                    return (Array.isArray(d) ? d : d ? [d] : []).map((x) => inc.get(`${x.type}:${x.id}`) ?? ({ ...x, attributes: { missing: true } }));
+                };
+                seen += res.data.length;
+                for (const t of res.data) {
+                    const day = String(t.attributes['issue_date']);
+                    if (day < op.date_from || day > op.date_to)
+                        continue;
+                    rows.push({
+                        id: t.id, attributes: t.attributes,
+                        supplier: rel(t, 'supplier').map((x) => ({ id: x.id, name: x.attributes['name'] })),
+                        category: rel(t, 'category').map((x) => x.attributes['name']),
+                        details: rel(t, 'details').map((x) => ({ ...x.attributes, product: rel(x, 'product').map((y) => y.attributes['name']) })),
+                        payments: rel(t, 'payments').map((x) => ({ id: x.id, ...x.attributes })),
+                        e_document: rel(t, 'active_e_document').map((x) => ({ id: x.id, type: x.type })),
+                    });
+                }
+                if (res.data.length < 25)
+                    break;
+                await sleep(1_000);
+            }
+            return { scanned: seen, count: rows.length, bills: rows };
+        }
+        case 'export_contacts': {
+            const rows = [];
+            for (let page = 1; page < 400; page++) {
+                const res = await retryCall(() => client.contacts.list({ page: { number: page, size: 25 }, sort: 'id' }));
+                for (const t of res.data) {
+                    const a = t.attributes;
+                    rows.push({ id: t.id, name: a['name'], tax_number: a['tax_number'], account_type: a['account_type'], trl_balance: a['trl_balance'], archived: a['archived'] });
+                }
+                if (res.data.length < 25)
+                    break;
+                await sleep(300);
+            }
+            return { count: rows.length, contacts: rows };
         }
         case 'export_salaries': {
             const rows = [];
@@ -588,7 +741,7 @@ async function retryCall(fn) {
     }
 }
 /** Operations made of several API calls retry each call themselves (see retryCall). */
-const MULTI_STEP = new Set(['transfer', 'pay_salary', 'create_employee', 'move_salary_payment', 'delete_salary_with_payment', 'pay_tax', 'pay_bank_fee']);
+const MULTI_STEP = new Set(['transfer', 'pay_salary', 'create_employee', 'move_salary_payment', 'delete_salary_with_payment', 'pay_tax', 'pay_bank_fee', 'update_bill_basic']);
 async function executeWithRetry(op) {
     if (MULTI_STEP.has(op.op))
         return execute(op);
@@ -975,16 +1128,23 @@ function reverseOf(op, result) {
         case 'lookup_employees':
         case 'export_transactions':
         case 'export_salaries':
+        case 'export_bills':
+        case 'export_contacts':
+        case 'export_bill_details':
         case 'inspect_transaction':
         case 'inspect_document':
             return [];
+        case 'create_bill_basic':
+        case 'update_bill_basic':
         case 'pay_document':
         case 'pay_tax':
         case 'pay_bank_fee':
             return 'Kayıt Paraşüt ekranından silinir';
         case 'create_salary_unpaid':
             return [{ op: 'delete_salary', salary_id: id('salary_id'), ref }];
+        case 'export_bank_fees':
         case 'delete_bank_fee':
+        case 'probe_bank_fees':
             return [];
         case 'move_salary_payment':
             return 'Ödeme taşındı; geri almak için ödeme eski hesaba yeniden taşınmalı';
