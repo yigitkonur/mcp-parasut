@@ -4,6 +4,7 @@
  * Tools for accounts, transactions, and financial overview.
  */
 import { z } from 'zod';
+import { listByDateRange } from '../utils/date-range.js';
 import { getClient } from '../client.js';
 import { formatSuccess, formatList, formatCreated } from '../utils/response.js';
 import { handleError } from '../utils/errors.js';
@@ -201,13 +202,19 @@ export async function handleSearchTransactions(args) {
             accountId = accounts.data[0].id;
             accountName = accounts.data[0].attributes.name;
         }
-        const filter = {};
-        if (params.date_start)
-            filter['date'] = params.date_start;
-        const response = await client.accounts.listTransactions(accountId, {
-            filter,
-            page: { number: params.page, size: params.limit },
-        });
+        const id = accountId;
+        const response = params.date_start || params.date_end
+            ? await listByDateRange({
+                fetchPage: ({ day, ...page }) => client.accounts.listTransactions(id, { ...(day && { filter: { date: day } }), page }),
+                getDate: (row) => row.attributes?.date,
+                start: params.date_start,
+                end: params.date_end,
+                page: params.page,
+                limit: params.limit,
+            })
+            : await client.accounts.listTransactions(accountId, {
+                page: { number: params.page, size: params.limit },
+            });
         const transactions = (response.data ?? []).map((t) => ({
             id: t.id,
             date: t.attributes?.date,

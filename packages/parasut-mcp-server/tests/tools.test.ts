@@ -280,8 +280,9 @@ describe('Tool Bugfixes Verification', () => {
     assert.equal(res.isError, undefined);
     assert.ok(listTransactionsParams);
     assert.equal(listTransactionsParams.accId, 'acc-999');
-    assert.equal(listTransactionsParams.params.filter.date, '2025-01-01');
-    assert.equal(listTransactionsParams.params.page.size, 10);
+    // A start date is the beginning of a range, not an exact-day filter
+    assert.equal(listTransactionsParams.params.filter, undefined);
+    assert.equal(listTransactionsParams.params.page.number, 1);
   });
 
   it('handleRecordInvoicePayment sends account_id and description in attributes and relationship', async () => {

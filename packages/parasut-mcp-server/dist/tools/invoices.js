@@ -4,6 +4,7 @@
  * Tools for managing sales invoices - the core of Paraşüt.
  */
 import { z } from 'zod';
+import { listByDateRange } from '../utils/date-range.js';
 import { getClient } from '../client.js';
 import { formatSuccess, formatList, formatCreated, formatNotFound, formatActionConfirmation, formatInvoiceSummary, } from '../utils/response.js';
 import { handleError } from '../utils/errors.js';
@@ -466,8 +467,6 @@ export async function handleSearchInvoices(args) {
         const filter = {};
         if (params.contact_id)
             filter['contact_id'] = params.contact_id;
-        if (params.issue_date_start)
-            filter['issue_date'] = params.issue_date_start;
         if (params.payment_status) {
             filter['payment_status'] = params.payment_status;
         }
@@ -494,11 +493,26 @@ export async function handleSearchInvoices(args) {
                 filter['payment_status'] = params.status;
             }
         }
-        const response = await client.salesInvoices.list({
-            filter,
-            page: { number: params.page, size: params.limit },
-            include: ['contact'],
-        });
+        const response = params.issue_date_start || params.issue_date_end
+            ? await listByDateRange({
+                fetchPage: ({ day, ...page }) => client.salesInvoices.list({
+                    filter: day ? { ...filter, issue_date: day } : filter,
+                    page,
+                    sort: '-issue_date',
+                    include: ['contact'],
+                }),
+                getDate: (row) => row.attributes.issue_date ?? undefined,
+                start: params.issue_date_start,
+                end: params.issue_date_end,
+                page: params.page,
+                limit: params.limit,
+                newestFirst: true,
+            })
+            : await client.salesInvoices.list({
+                filter,
+                page: { number: params.page, size: params.limit },
+                include: ['contact'],
+            });
         return formatList(response.data, {
             totalCount: response.meta.total_count,
             currentPage: response.meta.current_page,

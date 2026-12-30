@@ -4,6 +4,7 @@
  * Tools for stock levels and inventory tracking.
  */
 import { z } from 'zod';
+import { listByDateRange } from '../utils/date-range.js';
 import { getClient } from '../client.js';
 import { formatList } from '../utils/response.js';
 import { handleError } from '../utils/errors.js';
@@ -154,12 +155,24 @@ export async function handleSearchStockMovements(args) {
         const filter = {};
         if (params.product_id)
             filter['product_id'] = params.product_id;
-        if (params.date_start)
-            filter['date'] = params.date_start;
-        const response = await client.stockMovements.list({
-            filter,
-            page: { number: params.page, size: params.limit },
-        });
+        const response = params.date_start || params.date_end
+            ? await listByDateRange({
+                fetchPage: ({ day, ...page }) => client.stockMovements.list({
+                    filter: day ? { ...filter, date: day } : filter,
+                    page,
+                    sort: '-date',
+                }),
+                getDate: (row) => row.attributes.date ?? undefined,
+                start: params.date_start,
+                end: params.date_end,
+                page: params.page,
+                limit: params.limit,
+                newestFirst: true,
+            })
+            : await client.stockMovements.list({
+                filter,
+                page: { number: params.page, size: params.limit },
+            });
         return formatList(response.data, {
             totalCount: response.meta.total_count,
             currentPage: response.meta.current_page,
