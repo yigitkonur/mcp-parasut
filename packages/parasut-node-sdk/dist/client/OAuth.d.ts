@@ -43,6 +43,11 @@ export interface TokenStorage {
     get(): Promise<OAuthToken | null>;
     set(token: OAuthToken): Promise<void>;
     clear(): Promise<void>;
+    /**
+     * Optional: runs `fn` under a lock shared by every process using the storage,
+     * so that a rotating refresh token is never used twice.
+     */
+    withLock?<T>(fn: () => Promise<T>): Promise<T>;
 }
 /**
  * Well-known token/authorize endpoints of the new Paraşüt identity server
@@ -107,6 +112,11 @@ export declare class OAuthManager {
      * Performs the password grant flow.
      */
     private performPasswordGrant;
+    /**
+     * Refreshes under the storage lock. If another process rotated the token
+     * while we were waiting, its result is used instead of the stale token.
+     */
+    private refreshExclusively;
     /**
      * Performs the refresh token flow.
      */

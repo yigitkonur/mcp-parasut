@@ -55,6 +55,11 @@ export interface TokenStorage {
   get(): Promise<OAuthToken | null>;
   set(token: OAuthToken): Promise<void>;
   clear(): Promise<void>;
+  /**
+   * Optional: runs `fn` under a lock shared by every process using the storage,
+   * so that a rotating refresh token is never used twice.
+   */
+  withLock?<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 interface TokenResponse {
@@ -317,7 +322,7 @@ export class OAuthManager {
       return this.refreshPromise;
     }
 
-    this.refreshPromise = this.performRefresh(tokenToUse);
+    this.refreshPromise = this.refreshExclusively(tokenToUse);
 
     try {
       const token = await this.refreshPromise;
@@ -357,6 +362,22 @@ export class OAuthManager {
     });
 
     return this.requestToken(withClientSecret(body, this.credentials.clientSecret));
+  }
+
+  /**
+   * Refreshes under the storage lock. If another process rotated the token
+   * while we were waiting, its result is used instead of the stale token.
+   */
+  private async refreshExclusively(refreshToken: string): Promise<OAuthToken> {
+    const run = async (): Promise<OAuthToken> => {
+      const latest = await this.storage.get();
+      if (latest?.refreshToken && latest.refreshToken !== refreshToken) {
+        return this.isTokenValid(latest) ? latest : this.performRefresh(latest.refreshToken);
+      }
+      return this.performRefresh(refreshToken);
+    };
+
+    return this.storage.withLock ? this.storage.withLock(run) : run();
   }
 
   /**

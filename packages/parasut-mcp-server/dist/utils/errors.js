@@ -87,24 +87,17 @@ function handleValidationError(error, context) {
         isError: true,
     };
 }
-function handleAuthError(_error) {
-    const parts = [
-        'Error: Authentication failed.',
-        '',
-        'Possible causes:',
-        '- Your credentials may be incorrect',
-        '- Your OAuth token may have expired',
-        '- Your account may not have access to this resource',
-        '',
-        'Fix: Check your Paraşüt credentials and try again.',
-        '',
-        'Required environment variables:',
-        '- PARASUT_COMPANY_ID',
-        '- PARASUT_CLIENT_ID',
-        '- PARASUT_CLIENT_SECRET',
-        '- PARASUT_USERNAME',
-        '- PARASUT_PASSWORD',
-    ];
+function handleAuthError(error) {
+    const parts = ['Error: Authentication failed.'];
+    // The server's own reason (e.g. "Token is not active") is what tells an
+    // expired session apart from a permission problem.
+    const reasons = (error.errors ?? [])
+        .map((err) => err.detail ?? err.title)
+        .filter((reason) => Boolean(reason));
+    if (reasons.length > 0) {
+        parts.push('', 'Reason from Paraşüt:', ...reasons.map((reason) => `- ${reason}`));
+    }
+    parts.push('', 'Fix:', '- Signed in with `parasut-mcp login`: run it again. The session ends after 72 hours without use or 30 days in total.', '- Using a client secret and password: check PARASUT_CLIENT_ID, PARASUT_CLIENT_SECRET, PARASUT_USERNAME and PARASUT_PASSWORD.', '- Also check PARASUT_COMPANY_ID and that the user has the integration permission.');
     return {
         content: [{ type: 'text', text: parts.join('\n') }],
         isError: true,
