@@ -6,6 +6,7 @@
 
 import { z } from 'zod';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { listByDateRange } from '../utils/date-range.js';
 import { getClient } from '../client.js';
 import {
   formatSuccess,
@@ -491,7 +492,6 @@ export async function handleSearchInvoices(
 
     const filter: Record<string, string> = {};
     if (params.contact_id) filter['contact_id'] = params.contact_id;
-    if (params.issue_date_start) filter['issue_date'] = params.issue_date_start;
 
     if (params.payment_status) {
       filter['payment_status'] = params.payment_status;
@@ -516,11 +516,27 @@ export async function handleSearchInvoices(
       }
     }
 
-    const response = await client.salesInvoices.list({
-      filter,
-      page: { number: params.page, size: params.limit },
-      include: ['contact'],
-    });
+    const response = params.issue_date_start || params.issue_date_end
+      ? await listByDateRange({
+          fetchPage: ({ day, ...page }) =>
+            client.salesInvoices.list({
+              filter: day ? { ...filter, issue_date: day } : filter,
+              page,
+              sort: '-issue_date',
+              include: ['contact'],
+            }),
+          getDate: (row) => row.attributes.issue_date ?? undefined,
+          start: params.issue_date_start,
+          end: params.issue_date_end,
+          page: params.page,
+          limit: params.limit,
+          newestFirst: true,
+        })
+      : await client.salesInvoices.list({
+          filter,
+          page: { number: params.page, size: params.limit },
+          include: ['contact'],
+        });
 
     return formatList(response.data, {
       totalCount: response.meta.total_count,

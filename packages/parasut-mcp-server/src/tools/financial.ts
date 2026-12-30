@@ -6,6 +6,7 @@
 
 import { z } from 'zod';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { listByDateRange } from '../utils/date-range.js';
 import { getClient } from '../client.js';
 import { formatSuccess, formatList, formatCreated, type ToolResponse } from '../utils/response.js';
 import { handleError } from '../utils/errors.js';
@@ -217,13 +218,20 @@ export async function handleSearchTransactions(args: unknown): Promise<ToolRespo
       accountName = accounts.data[0]!.attributes.name;
     }
 
-    const filter: Record<string, string> = {};
-    if (params.date_start) filter['date'] = params.date_start;
-
-    const response = await client.accounts.listTransactions(accountId, {
-      filter,
-      page: { number: params.page, size: params.limit },
-    });
+    const id = accountId;
+    const response = params.date_start || params.date_end
+      ? await listByDateRange({
+          fetchPage: ({ day, ...page }) =>
+            client.accounts.listTransactions(id, { ...(day && { filter: { date: day } }), page }),
+          getDate: (row) => (row.attributes as { date?: string } | undefined)?.date,
+          start: params.date_start,
+          end: params.date_end,
+          page: params.page,
+          limit: params.limit,
+        })
+      : await client.accounts.listTransactions(accountId, {
+          page: { number: params.page, size: params.limit },
+        });
 
     const transactions = (response.data ?? []).map((t: any) => ({
       id: t.id,

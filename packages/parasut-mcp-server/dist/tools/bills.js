@@ -4,6 +4,7 @@
  * Tools for managing expenses and purchase bills.
  */
 import { z } from 'zod';
+import { listByDateRange } from '../utils/date-range.js';
 import { getClient } from '../client.js';
 import { formatSuccess, formatList, formatCreated, formatNotFound, } from '../utils/response.js';
 import { handleError } from '../utils/errors.js';
@@ -211,12 +212,24 @@ export async function handleSearchBills(args) {
         const filter = {};
         if (params.supplier_id)
             filter['supplier_id'] = params.supplier_id;
-        if (params.issue_date_start)
-            filter['issue_date'] = params.issue_date_start;
-        const response = await client.purchaseBills.list({
-            filter,
-            page: { number: params.page, size: params.limit },
-        });
+        const response = params.issue_date_start || params.issue_date_end
+            ? await listByDateRange({
+                fetchPage: ({ day, ...page }) => client.purchaseBills.list({
+                    filter: day ? { ...filter, issue_date: day } : filter,
+                    page,
+                    sort: '-issue_date',
+                }),
+                getDate: (row) => row.attributes.issue_date ?? undefined,
+                start: params.issue_date_start,
+                end: params.issue_date_end,
+                page: params.page,
+                limit: params.limit,
+                newestFirst: true,
+            })
+            : await client.purchaseBills.list({
+                filter,
+                page: { number: params.page, size: params.limit },
+            });
         return formatList(response.data, {
             totalCount: response.meta.total_count,
             currentPage: response.meta.current_page,
