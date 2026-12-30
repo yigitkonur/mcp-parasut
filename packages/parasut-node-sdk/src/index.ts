@@ -63,6 +63,14 @@ export {
   type AuthCodeConfig,
 } from './client/OAuth.js';
 export { FileTokenStorage } from './client/FileTokenStorage.js';
+export {
+  createDpopProof,
+  dpopKeyThumbprint,
+  FileDpopKey,
+  WindowsTpmDpopKey,
+  type DpopKey,
+  type EcPublicJwk,
+} from './client/DPoP.js';
 
 // ============================================================================
 // Transport

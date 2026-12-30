@@ -90,7 +90,7 @@ function handleValidationError(error, context) {
 function handleAuthError(error) {
     const parts = ['Error: Authentication failed.'];
     // The server's own reason (e.g. "Token is not active") is what tells an
-    // expired session apart from a permission problem.
+    // expired session apart from a rejected DPoP proof or a permission problem.
     const reasons = (error.errors ?? [])
         .map((err) => err.detail ?? err.title)
         .filter((reason) => Boolean(reason));

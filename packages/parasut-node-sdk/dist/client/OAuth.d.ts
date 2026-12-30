@@ -9,6 +9,7 @@
  * Paraşüt developer portal) are supported. When no client secret is
  * configured, `client_secret` is simply omitted from token requests.
  */
+import { type DpopKey } from './DPoP.js';
 export interface OAuthCredentials {
     clientId: string;
     /**
@@ -22,6 +23,8 @@ export interface OAuthCredentials {
 }
 export interface OAuthOptions {
     tokenUrl?: string | undefined;
+    /** Key for DPoP proofs on token requests (public clients of the new identity server). */
+    dpopKey?: DpopKey | undefined;
     storage?: TokenStorage | undefined;
     accessToken?: string | undefined;
     refreshToken?: string | undefined;
@@ -76,6 +79,7 @@ export declare class OAuthManager {
     private readonly storage;
     private readonly customFetch?;
     private readonly fetchOptions?;
+    private readonly dpopKey?;
     private refreshPromise;
     private initialTokenPromise?;
     /**
@@ -134,6 +138,8 @@ export interface AuthCodeConfig {
     scope?: string | undefined;
     redirectUri: string;
     tokenUrl?: string | undefined;
+    /** Key for DPoP proofs on token requests (public clients of the new identity server). */
+    dpopKey?: DpopKey | undefined;
     authorizeUrl?: string | undefined;
     storage?: TokenStorage | undefined;
     accessToken?: string | undefined;

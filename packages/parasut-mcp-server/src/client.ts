@@ -11,6 +11,7 @@ import {
   type ParasutClientConfig,
 } from '@yigitkonur/parasut-node-sdk';
 import type { ParasutConfig } from './config.js';
+import { resolveDpopKey } from './dpop.js';
 
 let client: ParasutClient | null = null;
 
@@ -29,6 +30,10 @@ export function initializeClient(config: ParasutConfig): ParasutClient {
     ...(config.tokenUrl !== undefined && { tokenUrl: config.tokenUrl }),
     ...(config.tokenFile !== undefined && { tokenStorage: new FileTokenStorage(config.tokenFile) }),
   };
+
+  // Public clients sign token requests with a DPoP key (same key as `login`)
+  const dpopKey = resolveDpopKey();
+  if (dpopKey) clientOptions.dpopKey = dpopKey;
 
   // clientSecret is optional: public clients (PKCE) do not have one
   if (config.clientId) {

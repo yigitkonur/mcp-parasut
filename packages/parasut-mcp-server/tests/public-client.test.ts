@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { loadConfig, validateConfig } from '../src/config.js';
 import { initializeClient, resetClient } from '../src/client.js';
 import { parseCallbackUrl, runLogin } from '../src/login.js';
+import { FileDpopKey } from '@yigitkonur/parasut-node-sdk';
 
 // The SDK routes token requests through HTTP(S)_PROXY when set and does not
 // honour NO_PROXY, which would send requests for the local fake server to the proxy.
@@ -89,6 +90,7 @@ describe('runLogin (end to end against a fake identity server)', () => {
   let tokenServer: Server;
   let tokenUrl: string;
   let lastTokenRequest: URLSearchParams | undefined;
+  let lastDpopHeader: string | undefined;
   let dir: string;
 
   beforeEach(async () => {
@@ -98,6 +100,7 @@ describe('runLogin (end to end against a fake identity server)', () => {
       req.on('data', (chunk) => (raw += chunk));
       req.on('end', () => {
         lastTokenRequest = new URLSearchParams(raw);
+        lastDpopHeader = req.headers['dpop'] as string | undefined;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -135,6 +138,7 @@ describe('runLogin (end to end against a fake identity server)', () => {
       tokenUrl,
       tokenFile,
       manual: false,
+      dpopKey: new FileDpopKey(join(dir, 'dpop-key.pem')),
       // Plays the role of the browser + identity server: approve and redirect back
       openBrowser: (url) => {
         const auth = new URL(url);
@@ -154,6 +158,12 @@ describe('runLogin (end to end against a fake identity server)', () => {
     // The verifier sent to the token endpoint must hash to the challenge sent to the browser
     const verifier = lastTokenRequest.get('code_verifier')!;
     assert.equal(createHash('sha256').update(verifier).digest('base64url'), challenge);
+
+    // The code exchange carries a DPoP proof for the token endpoint
+    assert.ok(lastDpopHeader);
+    const proof = JSON.parse(Buffer.from(lastDpopHeader.split('.')[1]!, 'base64url').toString());
+    assert.equal(proof.htm, 'POST');
+    assert.equal(proof.htu, tokenUrl);
 
     const saved = JSON.parse(await readFile(tokenFile, 'utf8'));
     assert.equal(saved.accessToken, 'access-1');

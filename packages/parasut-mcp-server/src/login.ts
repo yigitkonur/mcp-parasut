@@ -23,11 +23,15 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import {
   AuthCodeManager,
+  dpopKeyThumbprint,
   FileTokenStorage,
+  type DpopKey,
   generatePkcePair,
   PARASUT_ID_AUTHORIZE_URL,
   PARASUT_ID_TOKEN_URL,
 } from '@yigitkonur/parasut-node-sdk';
+
+import { resolveDpopKey } from './dpop.js';
 
 const DEFAULT_REDIRECT_URI = 'http://127.0.0.1/oauth/callback';
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
@@ -41,6 +45,8 @@ export interface LoginOptions {
   tokenFile: string;
   scope?: string | undefined;
   manual: boolean;
+  /** Key for DPoP proofs; public clients need one (see dpop.ts) */
+  dpopKey?: DpopKey | undefined;
   /** Overrides how the sign-in URL is opened (used by tests) */
   openBrowser?: ((url: string) => void) | undefined;
 }
@@ -61,6 +67,7 @@ export function loadLoginOptions(argv: string[] = process.argv.slice(3)): LoginO
       process.env['PARASUT_TOKEN_FILE'] || join(homedir(), '.parasut-mcp', 'token.json'),
     scope: process.env['PARASUT_SCOPE'] || undefined,
     manual: argv.includes('--manual'),
+    dpopKey: resolveDpopKey(),
   };
 }
 
@@ -178,6 +185,7 @@ export async function runLogin(options: LoginOptions = loadLoginOptions()): Prom
     tokenUrl: options.tokenUrl,
     scope: options.scope,
     storage,
+    dpopKey: options.dpopKey,
   });
 
   const authUrl = manager.getAuthorizationUrl(state, pkce.codeChallenge);
@@ -217,6 +225,10 @@ export async function runLogin(options: LoginOptions = loadLoginOptions()): Prom
   }
 
   await manager.exchangeCode(callback.code, pkce.codeVerifier);
+  if (options.dpopKey) {
+    console.log(`\nRefresh token is bound to the ${options.dpopKey.kind} DPoP key (thumbprint ${await dpopKeyThumbprint(options.dpopKey)}).`);
+    console.log('Keep this key: without it the refresh token cannot be used and you must sign in again.');
+  }
 
   console.log(`\nSigned in. Tokens saved to: ${options.tokenFile}`);
   console.log('\nAdd these to your MCP server environment:');

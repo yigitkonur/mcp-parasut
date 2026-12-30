@@ -14,6 +14,7 @@
  *
  * Afterwards the MCP server reads the token file and refreshes it on its own.
  */
+import { type DpopKey } from '@yigitkonur/parasut-node-sdk';
 export interface LoginOptions {
     clientId: string;
     clientSecret?: string | undefined;
@@ -23,6 +24,8 @@ export interface LoginOptions {
     tokenFile: string;
     scope?: string | undefined;
     manual: boolean;
+    /** Key for DPoP proofs; public clients need one (see dpop.ts) */
+    dpopKey?: DpopKey | undefined;
     /** Overrides how the sign-in URL is opened (used by tests) */
     openBrowser?: ((url: string) => void) | undefined;
 }

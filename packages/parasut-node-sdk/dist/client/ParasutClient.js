@@ -76,6 +76,7 @@ export class ParasutClient {
         const clientSecret = config.credentials?.clientSecret;
         const oauthOptions = {
             ...(config.tokenUrl !== undefined && { tokenUrl: config.tokenUrl }),
+            ...(config.dpopKey !== undefined && { dpopKey: config.dpopKey }),
             ...(config.accessToken !== undefined && { accessToken: config.accessToken }),
             ...(refreshToken !== undefined && { refreshToken }),
             ...(config.tokenStorage !== undefined && { storage: config.tokenStorage }),

@@ -7,6 +7,7 @@
 
 import { HttpTransport, type TransportConfig } from './HttpTransport.js';
 import { OAuthManager, type OAuthCredentials, type OAuthOptions, type TokenStorage } from './OAuth.js';
+import type { DpopKey } from './DPoP.js';
 import { RateLimiter, type RateLimitConfig, DEFAULT_RATE_LIMIT_CONFIG } from './RateLimiter.js';
 import { RetryHandler, type RetryConfig, DEFAULT_RETRY_CONFIG } from './RetryHandler.js';
 import { ParasutConfigError, ParasutAuthError } from './errors.js';
@@ -71,6 +72,12 @@ export interface ParasutClientConfig {
    * PARASUT_ID_TOKEN_URL (https://id.parasut.com/realms/parasut/protocol/openid-connect/token).
    */
   tokenUrl?: string | undefined;
+
+  /**
+   * Key for DPoP proofs on token requests. Required for public clients of the
+   * new identity server (see FileDpopKey / WindowsTpmDpopKey).
+   */
+  dpopKey?: DpopKey | undefined;
 
   /**
    * Base URL for the API.
@@ -161,6 +168,7 @@ export class ParasutClient {
 
     const oauthOptions: OAuthOptions = {
       ...(config.tokenUrl !== undefined && { tokenUrl: config.tokenUrl }),
+      ...(config.dpopKey !== undefined && { dpopKey: config.dpopKey }),
       ...(config.accessToken !== undefined && { accessToken: config.accessToken }),
       ...(refreshToken !== undefined && { refreshToken }),
       ...(config.tokenStorage !== undefined && { storage: config.tokenStorage }),

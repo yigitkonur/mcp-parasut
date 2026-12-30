@@ -32,6 +32,15 @@ if (process.argv[2] === 'login') {
         process.exit(1);
     });
 }
+else if (process.argv[2] === 'dpop-check') {
+    // Checks the DPoP key without signing in: `parasut-mcp dpop-check`
+    import('./dpop.js')
+        .then(({ checkDpopKey }) => checkDpopKey())
+        .catch((error) => {
+        console.error('DPoP key check failed:', error instanceof Error ? error.message : error);
+        process.exit(1);
+    });
+}
 else {
     // Start the server
     startServer().catch((error) => {

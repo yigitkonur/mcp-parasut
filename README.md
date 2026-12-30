@@ -81,6 +81,16 @@ Yeni kimlik sunucusu her yenilemede **yeni bir refresh token** verir. Bu yüzden
 
 İsteğe bağlı değişkenler: `PARASUT_REDIRECT_URI` (varsayılan `http://127.0.0.1/oauth/callback`), `PARASUT_AUTHORIZE_URL` (varsayılan `https://id.parasut.com/realms/parasut/protocol/openid-connect/auth`), `PARASUT_SCOPE`.
 
+**DPoP:** Client secret'ı olmayan istemcilerde her token isteği uygulamanın tuttuğu bir anahtarla imzalanır (RFC 9449) ve refresh token bu anahtara bağlanır. Anahtar ilk kullanımda oluşturulur; `login` ile sunucu aynı anahtarı kullanmalıdır, anahtar kaybolursa yeniden giriş yapmanız gerekir.
+
+| `PARASUT_DPOP` | Anahtar | Varsayılan |
+|---|---|---|
+| `tpm` | Windows TPM içinde, dışa aktarılamaz (`PARASUT_DPOP_KEY_NAME`) | Windows |
+| `file` | PEM dosyası (`PARASUT_DPOP_KEY_FILE`, varsayılan `~/.parasut-mcp/dpop-key.pem`). Dosyayı okuyabilen herkes token'ı kullanabilir | Diğer sistemler |
+| `off` | DPoP kullanılmaz | Client secret varsa |
+
+Anahtarı giriş yapmadan sınamak için: `parasut-mcp dpop-check`.
+
 ### ⚡ Öne Çıkan Kimlik Doğrulama Özellikleri
 - **Otomatik Şirket (Company ID) Tespiti**: `PARASUT_COMPANY_ID` belirtilmediğinde SDK ve MCP sunucusu `GET /v4/me` uç noktasına bağlanarak kullanıcının erişim yetkisi olan ilk şirket ID'sini otomatik olarak keşfeder ve isteklerde kullanır.
 - **Otomatik 401 Token Yenileme (Transparent Refresh & Retry)**: Paraşüt API'sinde access token süresi (2 saat) dolup `401 Unauthorized` döndüğünde, SDK arka planda refresh token ile yeni bir access token temin eder, authorization başlığını günceller ve başarısız olan isteği otomatik olarak yeniden dener.

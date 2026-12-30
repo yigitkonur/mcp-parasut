@@ -5,6 +5,7 @@
  * Initialized once at server startup and reused for all tool calls.
  */
 import { FileTokenStorage, ParasutClient, } from '@yigitkonur/parasut-node-sdk';
+import { resolveDpopKey } from './dpop.js';
 let client = null;
 /**
  * Initializes the Paraşüt client singleton.
@@ -20,6 +21,10 @@ export function initializeClient(config) {
         ...(config.tokenUrl !== undefined && { tokenUrl: config.tokenUrl }),
         ...(config.tokenFile !== undefined && { tokenStorage: new FileTokenStorage(config.tokenFile) }),
     };
+    // Public clients sign token requests with a DPoP key (same key as `login`)
+    const dpopKey = resolveDpopKey();
+    if (dpopKey)
+        clientOptions.dpopKey = dpopKey;
     // clientSecret is optional: public clients (PKCE) do not have one
     if (config.clientId) {
         clientOptions.credentials = {

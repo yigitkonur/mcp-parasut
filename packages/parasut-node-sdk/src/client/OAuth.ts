@@ -13,6 +13,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ParasutAuthError, ParasutConfigError, ParasutNetworkError } from './errors.js';
 import { getOrInitProxyDispatcher } from './HttpTransport.js';
+import { createDpopProof, type DpopKey } from './DPoP.js';
 
 // ============================================================================
 // Types
@@ -32,6 +33,8 @@ export interface OAuthCredentials {
 
 export interface OAuthOptions {
   tokenUrl?: string | undefined;
+  /** Key for DPoP proofs on token requests (public clients of the new identity server). */
+  dpopKey?: DpopKey | undefined;
   storage?: TokenStorage | undefined;
   accessToken?: string | undefined;
   refreshToken?: string | undefined;
@@ -144,6 +147,35 @@ async function preloadToken(storage: TokenStorage, token: OAuthToken): Promise<v
   await storage.set(token);
 }
 
+/**
+ * Sends a token request. With a DPoP key, a fresh proof goes in the `DPoP`
+ * header; if the server answers `use_dpop_nonce`, the request is repeated once
+ * with the nonce it sent (RFC 9449, section 8).
+ */
+async function sendTokenRequest(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  headers: Record<string, string>,
+  dpopKey: DpopKey | undefined
+): Promise<Response> {
+  if (!dpopKey) return fetchFn(url, init);
+  let nonce: string | undefined;
+  for (let attempt = 0; ; attempt++) {
+    headers['DPoP'] = await createDpopProof(dpopKey, 'POST', url, nonce);
+    const response = await fetchFn(url, { ...init, headers });
+    const serverNonce = response.headers?.get?.('DPoP-Nonce') ?? undefined;
+    if (attempt === 0 && response.status === 400 && serverNonce) {
+      const text = await response.clone().text();
+      if (text.includes('use_dpop_nonce')) {
+        nonce = serverNonce;
+        continue;
+      }
+    }
+    return response;
+  }
+}
+
 // ============================================================================
 // OAuth Manager
 // ============================================================================
@@ -154,6 +186,7 @@ export class OAuthManager {
   private readonly storage: TokenStorage;
   private readonly customFetch?: typeof fetch | undefined;
   private readonly fetchOptions?: (RequestInit & Record<string, any>) | undefined;
+  private readonly dpopKey?: DpopKey | undefined;
   private refreshPromise: Promise<OAuthToken> | null = null;
   private initialTokenPromise?: Promise<void> | undefined;
 
@@ -171,6 +204,7 @@ export class OAuthManager {
     this.storage = options?.storage ?? new MemoryTokenStorage();
     this.customFetch = options?.fetch;
     this.fetchOptions = options?.fetchOptions;
+    this.dpopKey = options?.dpopKey;
 
     // Validate credentials
     if (!credentials.clientId) {
@@ -419,7 +453,7 @@ export class OAuthManager {
         (fetchOptions as Record<string, unknown>)['dispatcher'] = proxyDispatcher;
       }
 
-      const response = await fetchFn(this.tokenUrl, fetchOptions);
+      const response = await sendTokenRequest(fetchFn, this.tokenUrl, fetchOptions, headers, this.dpopKey);
 
       if (!response.ok) {
         const errorBody = await response.text();
@@ -482,6 +516,8 @@ export interface AuthCodeConfig {
   scope?: string | undefined;
   redirectUri: string;
   tokenUrl?: string | undefined;
+  /** Key for DPoP proofs on token requests (public clients of the new identity server). */
+  dpopKey?: DpopKey | undefined;
   authorizeUrl?: string | undefined;
   storage?: TokenStorage | undefined;
   accessToken?: string | undefined;
@@ -653,7 +689,7 @@ export class AuthCodeManager {
         (fetchOptions as Record<string, unknown>)['dispatcher'] = proxyDispatcher;
       }
 
-      const response = await fetchFn(this.tokenUrl, fetchOptions);
+      const response = await sendTokenRequest(fetchFn, this.tokenUrl, fetchOptions, headers, this.config.dpopKey);
 
       if (!response.ok) {
         const errorBody = await response.text();
